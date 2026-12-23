@@ -3,7 +3,7 @@ import { requireOrganizerBackend } from '@/lib/organizer-readiness';
 import { savePendingCover, type PendingCoverUpload } from "@/lib/pending-cover";
 import { useAuth } from "@/contexts/AuthContext";
 import { canManageTournament } from "@/lib/access";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useNavigate, useParams } from "react-router";
@@ -100,6 +100,12 @@ const STEPS = [
 ] as const;
 
 const GRUPO_LETRAS = "ABCDEFGHIJ".split("");
+
+/** Paso virtual del wizard (solo rama de investigación): monta el round robin
+    individual completo (jugadores, canchas, rondas, tabla, eliminatoria) en
+    memoria dentro del onboarding. No persiste nada en Supabase. */
+const PRUEBA_STEP = STEPS.length;
+const RoundRobinDemo = lazy(() => import("@/features/demo/round-robin"));
 
 interface TeamInput {
   categoryKey: string;
@@ -239,6 +245,9 @@ export default function TournamentWizard() {
   const [tournamentId, setTournamentId] = useState<string | null>(null);
   const pendingCoverUpload = useRef<PendingCoverUpload | null>(null);
   const savedTournament = useRef<{id: string; slug: string} | null>(null);
+  // Prueba aislada del round robin individual (solo esta rama): estado local
+  // del wizard; no se persiste ni cambia el formato real del torneo.
+  const [pruebaRR, setPruebaRR] = useState(false);
   const [tournament, setTournament] = useState({
     name: "",
     cover_url: null as string | null,
@@ -427,6 +436,7 @@ export default function TournamentWizard() {
 
   /** Qué falta en el paso actual — para avisar al usuario en vez de dejar el botón mudo. */
   const missingReason = useMemo(() => {
+    if (pruebaRR) return null; // la prueba no valida ni persiste pasos
     if (step === 0) {
       if (!club.name.trim()) return "Escribe el nombre de la sede";
       if (courts.length === 0) return "Registra al menos una cancha";
@@ -441,11 +451,16 @@ export default function TournamentWizard() {
     }
     if (step === 4 && groups.length === 0) return "Ejecuta el sorteo para crear los grupos";
     return null;
-  }, [step, club, courts, tournament, categories, teams, groups, editingIndex, editMode]);
+  }, [step, club, courts, tournament, categories, teams, groups, editingIndex, editMode, pruebaRR]);
 
   const canAdvance = useMemo(() => missingReason === null, [missingReason]);
 
   async function next() {
+    // Prueba aislada: salta al paso virtual en memoria sin persistir nada.
+    if (pruebaRR && step === 1) {
+      setStep(PRUEBA_STEP);
+      return;
+    }
     if (!canAdvance) {
       if (missingReason) toast.warning(missingReason);
       return;
@@ -597,6 +612,10 @@ export default function TournamentWizard() {
   }
 
   function back() {
+    if (step === PRUEBA_STEP) {
+      setStep(1);
+      return;
+    }
     setStep((s) => Math.max(0, s - 1));
   }
 
@@ -859,19 +878,28 @@ teams.forEach((t) => {
         backLabel="Torneos"
       />
 
-      {/* Progreso: tarjeta oscura con la cifra del paso y una pastilla por paso. */}
+      {/* Progreso: tarjeta oscura con la cifra del paso y una pastilla por paso.
+          En el paso de prueba aislada se compacta a una línea para no robar viewport. */}
+      {step === PRUEBA_STEP ? (
+        <p className="text-xs text-muted-foreground">
+          Prueba aislada: el avance se guarda solo en este navegador. No crea torneo ni escribe
+          nada en la base de datos; Anterior regresa al formato normal.
+        </p>
+      ) : (
       <div className={`${BENTO_CARD} ${BENTO_DARK} space-y-5`}>
         <div className="flex items-end justify-between gap-3">
           <div>
             <p className="text-caption uppercase opacity-65">Paso</p>
             <p className={BENTO_METRIC_MD}>
-              {step + 1}
-              <span className="opacity-50"> / {STEPS.length}</span>
+              {step === PRUEBA_STEP ? "Prueba" : step + 1}
+              {step !== PRUEBA_STEP && <span className="opacity-50"> / {STEPS.length}</span>}
             </p>
           </div>
-          <p className="text-right font-display text-lg font-semibold">{STEPS[step].label}</p>
+          <p className="text-right font-display text-lg font-semibold">
+            {step === PRUEBA_STEP ? "Round robin individual (prueba aislada)" : STEPS[step].label}
+          </p>
         </div>
-        <ol className="flex flex-wrap items-center gap-2 text-xs">
+        <ol className={step === PRUEBA_STEP ? "hidden" : "flex flex-wrap items-center gap-2 text-xs"}>
           {STEPS.map((s, i) => {
             const Icon = s.icon;
             return (
@@ -894,9 +922,25 @@ teams.forEach((t) => {
           })}
         </ol>
       </div>
+      )}
 
-      <Card key={step} className="animate-fade-in">
-        <CardContent className="p-6">
+      <Card
+        key={step}
+        className={
+          step === PRUEBA_STEP && pruebaRR
+            ? "mt-3 animate-fade-in border-0 bg-transparent py-0 shadow-none"
+            : "animate-fade-in"
+        }
+      >
+        <CardContent className={step === PRUEBA_STEP && pruebaRR ? "p-0" : "p-6"}>
+          {/* ============ PASO VIRTUAL: PRUEBA AISLADA ROUND ROBIN ============ */}
+          {step === PRUEBA_STEP && pruebaRR && (
+            <div>
+              <Suspense fallback={<p className="py-8 text-center text-sm">Cargando la prueba…</p>}>
+                <RoundRobinDemo embedded />
+              </Suspense>
+            </div>
+          )}
           {/* ============ PASO 1: SEDE Y CANCHAS ============ */}
           {step === 0 && (
             <div className="space-y-5">
@@ -978,6 +1022,29 @@ teams.forEach((t) => {
             </div>
           )}
 
+          {/* Entrada directa a la prueba aislada desde el inicio del wizard: no
+              exige registrar sede ni cancha; el recorrido no escribe en la base. */}
+          {step === 0 && (
+            <div className="mt-6 rounded-xl border-2 border-dashed border-primary/60 bg-primary/5 p-3">
+              <p className="text-sm font-semibold">¿Solo quieres probar el round robin individual?</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Entra directo: no registra sede, canchas ni torneo; el avance se guarda
+                solo en este navegador.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={() => {
+                  setPruebaRR(true);
+                  setStep(PRUEBA_STEP);
+                }}
+              >
+                Probar sin crear torneo
+              </Button>
+            </div>
+          )}
           {/* ============ PASO 2: TORNEO ============ */}
           {step === 1 && (
             <div className="space-y-5">
@@ -1045,14 +1112,50 @@ teams.forEach((t) => {
                           <Button
                             key={f.v}
                             type="button"
-                            variant={tournament.format === f.v ? "default" : "outline"}
+                            variant={tournament.format === f.v && !pruebaRR ? "default" : "outline"}
                             size="sm"
-                            onClick={() => setTournament((t) => ({ ...t, format: f.v }))}
+                            onClick={() => {
+                              setPruebaRR(false);
+                              setTournament((t) => ({ ...t, format: f.v }));
+                            }}
                           >
                             {f.l}
                           </Button>
                         ))}
+                        {/* Prueba aislada (solo esta rama de investigación): opción
+                            extra en el paso de formato que lleva al round robin
+                            INDIVIDUAL en memoria. No entra al union TournamentFormat,
+                            no crea torneo y no escribe nada en la base de datos. */}
+                        <Button
+                          type="button"
+                          variant={pruebaRR ? "default" : "outline"}
+                          size="sm"
+                          className={pruebaRR ? "" : "border-dashed"}
+                          onClick={() => setPruebaRR(true)}
+                        >
+                          Round robin individual (prueba)
+                        </Button>
                       </div>
+                      {pruebaRR && (
+                        <div className="mt-2 rounded-xl border-2 border-dashed border-primary/60 bg-primary/5 p-3">
+                          <p className="text-sm font-semibold">
+                            Round robin individual (prueba aislada)
+                          </p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            Con nombres de jugadores, canchas y puntos por partido; las parejas
+                            rotan solas. Se juega aquí mismo y el avance se guarda solo en
+                            este navegador: no crea un torneo ni escribe en la base de datos.
+                          </p>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="mt-2"
+                            onClick={() => setStep(PRUEBA_STEP)}
+                          >
+                            Abrir la prueba
+                          </Button>
+                        </div>
+                      )}
                 </div>
                 <div className="grid gap-1.5 sm:col-span-2">
                   <Label htmlFor="t-rules">Reglamento resumido</Label>
@@ -1627,7 +1730,9 @@ teams.forEach((t) => {
         <Button variant="outline" onClick={back} disabled={step === 0 || saving}>
           <ChevronLeft className="h-4 w-4" /> Anterior
         </Button>
-        {step < STEPS.length - 1 ? (
+        {step === PRUEBA_STEP ? (
+          <p className="text-xs text-muted-foreground">La prueba no crea torneo</p>
+        ) : step < STEPS.length - 1 ? (
           <div className="text-end">
             <Button onClick={next} disabled={!canAdvance || saving}>
               Siguiente <ChevronRight className="h-4 w-4" />
@@ -1808,4 +1913,4 @@ function CoverUpload({
       )}
     </div>
   );
-                      }
+        }
