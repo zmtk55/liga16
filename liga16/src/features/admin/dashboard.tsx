@@ -24,7 +24,6 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } f
 import KokonutMetricCard, { type MetricPoint } from "@/components/kokonutui/metric-card";
 import CardStack, { type DeckCard } from "@/components/kokonutui/card-stack";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
 import { AdminPageHeader } from "@/components/admin/page-header";
 import { MatchStatusBadge } from "@/components/admin/status-badge";
 import { PopNumber } from "@/components/ui/transitions";

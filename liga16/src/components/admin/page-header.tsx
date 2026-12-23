@@ -96,6 +96,12 @@ export function AdminStatStrip({
   className?: string;
   loading?: boolean;
 }) {
+  // Columnas según cuántas cifras hay: 3 → 3, 4 → 4, 5 → 5, 6 → 3x2.
+  // Antes cada pantalla ajustaba el grid a mano y las de 5-6 cifras quedaban
+  // con una fila coja.
+  const count = Children.toArray(children).filter(Boolean).length;
+  const cols =
+    count <= 3 ? "sm:grid-cols-3" : count === 4 ? "sm:grid-cols-4" : count === 5 ? "sm:grid-cols-5" : "sm:grid-cols-3 lg:grid-cols-6";
   return (
     // Los separadores son el hueco (1px) del grid, no `divide-x`: con
     // divide-x la primera cifra de la segunda fila hereda un borde vertical
